@@ -2,7 +2,20 @@
 
 **Goal:** pair two devices once, then sending between them just works. No account, no install, no cloud storage.
 
-Problems listed here come from reading the code. None has been reproduced yet.
+Problems listed here come from reading the code as it was before this work.
+
+## Status
+
+| Phase | State                                                                       |
+| ----- | --------------------------------------------------------------------------- |
+| 1     | Built and tested in Chromium                                                |
+| 2     | Built and tested in Chromium; not independently security reviewed           |
+| 3     | Built and tested in Chromium                                                |
+| 4     | Built; the Share menu is only simulated, not tried on an Android phone      |
+| 5     | Built; tested with 300 MB on desktop Chromium, not on phones                |
+| 6     | Direct/relayed label built; TURN setup and the network test matrix are open |
+
+Changes from the text below: remembered devices are stored in IndexedDB as planned; text is no longer held on the server at all; after a server restart, paired devices find each other without a room code; if the receiver reloads, the sender has to send the file again (it continues from the partial copy).
 
 Sizes are relative: S, M, L.
 
