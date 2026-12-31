@@ -6,10 +6,11 @@ import { TransferEngine } from "@/lib/transfer";
 type Options = { notify: (message: string) => void; onError: (message: string) => void };
 
 // Storage is picked on first use, which only happens in the browser.
-function lazyStore(): FileStore {
+function lazyStore(): FileStore & { prepare: () => void } {
   let real: Promise<FileStore> | null = null;
   const store = () => (real ??= createStore());
   return {
+    prepare: () => void store(),
     open: async (key, size) => (await store()).open(key, size),
     write: async (data) => (await store()).write(data),
     finish: async () => (await store()).finish(),
@@ -23,10 +24,13 @@ export function useTransfers(options: Options) {
   const [transfers, setTransfers] = useState<Transfer[]>([]);
   const optionsRef = useRef(options);
   optionsRef.current = options;
+  const [store] = useState(lazyStore);
+  // Starting the store also deletes received files left over from more than a day ago.
+  useEffect(() => store.prepare(), [store]);
   const [engine] = useState(
     () =>
       new TransferEngine({
-        store: lazyStore(),
+        store,
         onChange: setTransfers,
         onReceived: (name) => optionsRef.current.notify(`${name} received`),
         onSent: (name) => optionsRef.current.notify(`${name} sent`),

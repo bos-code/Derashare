@@ -17,8 +17,11 @@ const ops = {
   // Fails where OPFS is unavailable (some private modes), and clears out abandoned partial files.
   async probe() {
     const dir = await directory();
-    const test = await dir.getFileHandle("probe", { create: true });
+    // A unique name: another open tab may hold its own probe.
+    const name = `probe-${crypto.randomUUID()}`;
+    const test = await dir.getFileHandle(name, { create: true });
     (await test.createSyncAccessHandle()).close();
+    await dir.removeEntry(name);
     for await (const [name, handle] of dir.entries()) {
       try {
         const file = await handle.getFile();
