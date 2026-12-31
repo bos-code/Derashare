@@ -4,9 +4,12 @@ import type { Status } from "@/hooks/useRoomSocket";
 type Props = {
   status: Status;
   room: string;
+  code: string;
   peerConnected: boolean;
   rtcReady: boolean;
   rtcFailed: boolean;
+  route: "direct" | "relayed" | null;
+  approved: boolean;
   dark: boolean;
   onToggleTheme: () => void;
   onEnableNotifications: () => void;
@@ -38,9 +41,12 @@ function SideButton({
 export function Sidebar({
   status,
   room,
+  code,
   peerConnected,
   rtcReady,
   rtcFailed,
+  route,
+  approved,
   dark,
   onToggleTheme,
   onEnableNotifications,
@@ -56,11 +62,13 @@ export function Sidebar({
     ? "No active room"
     : !peerConnected
       ? "Waiting for device"
-      : rtcReady
-        ? "Files ready"
-        : rtcFailed
-          ? "Files unavailable"
-          : "Preparing files";
+      : !approved
+        ? "Securing"
+        : rtcReady
+          ? `Files ready${route ? ` · ${route}` : ""}`
+          : rtcFailed
+            ? "Files unavailable"
+            : "Preparing files";
 
   return (
     <aside className="sidebar">
@@ -78,11 +86,11 @@ export function Sidebar({
           <span>{detail}</span>
         </div>
       </div>
-      {room && (
+      {code && (
         <div className="sideRoom">
           <span>ROOM CODE</span>
-          <strong>{room}</strong>
-          <button onClick={() => navigator.clipboard.writeText(room)}>Copy</button>
+          <strong>{code}</strong>
+          <button onClick={() => navigator.clipboard.writeText(code)}>Copy</button>
         </div>
       )}
       <div className="sideActions">
@@ -97,7 +105,7 @@ export function Sidebar({
         {room && <SideButton icon="✕" label="Leave room" className="danger" onClick={onLeave} />}
       </div>
       <small className="privacy">
-        Peer-to-peer files
+        End-to-end encrypted
         <br />
         No permanent storage
       </small>

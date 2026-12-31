@@ -191,6 +191,22 @@ describe("transfer engine", () => {
     assert.equal((await bytes(receive.state.list[0].url!)).length, size);
   });
 
+  it("keeps a partial download when a new device session starts", async () => {
+    const [a, b] = link();
+    const send = engine();
+    const receive = engine();
+    send.e.attach(a);
+    receive.e.attach(b);
+    send.e.add([file(2_000_000)]);
+    await until(() => receive.state.list[0]?.progress >= 20);
+    send.e.detach();
+    receive.e.detach();
+    send.e.abandon();
+    receive.e.abandon();
+    assert.deepEqual(status(send.state), ["failed"]);
+    assert.deepEqual(status(receive.state), ["paused"]);
+  });
+
   for (const who of ["sender", "receiver"] as const)
     it(`cancels from the ${who} and still sends the next file`, async () => {
       const [a, b] = link();

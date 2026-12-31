@@ -124,7 +124,8 @@ export class TransferEngine {
   // A different, unverified device connected: don't hand it files meant for the previous one.
   abandon() {
     for (const t of this.list)
-      if (t.status === "paused") this.stop(t.id, "failed", "Connection changed");
+      if (t.status === "paused" && t.direction === "send")
+        this.stop(t.id, "failed", "Connection changed");
   }
 
   cancel(id: string) {

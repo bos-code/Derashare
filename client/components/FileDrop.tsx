@@ -1,27 +1,19 @@
 import { useRef } from "react";
 
-type Props = { rtcReady: boolean; rtcFailed: boolean; onFiles: (files: FileList | null) => void };
+type Props = { rtcReady: boolean; rtcFailed: boolean; onFiles: (files: File[]) => void };
 
 export function FileDrop({ rtcReady, rtcFailed, onFiles }: Props) {
   const input = useRef<HTMLInputElement | null>(null);
 
   return (
-    <div
-      className="fileZone"
-      onClick={() => input.current?.click()}
-      onDragOver={(e) => e.preventDefault()}
-      onDrop={(e) => {
-        e.preventDefault();
-        onFiles(e.dataTransfer.files);
-      }}
-    >
+    <div className="fileZone" onClick={() => input.current?.click()}>
       <input
         ref={input}
         hidden
         multiple
         type="file"
         onChange={(e) => {
-          onFiles(e.target.files);
+          onFiles(Array.from(e.target.files ?? []));
           e.currentTarget.value = "";
         }}
       />
@@ -31,9 +23,9 @@ export function FileDrop({ rtcReady, rtcFailed, onFiles }: Props) {
           ? "Choose any file"
           : rtcFailed
             ? "File sharing unavailable on this network"
-            : "File sharing is preparing…"}
+            : "Choose files to send once connected"}
       </strong>
-      <span>Images · documents · archives · audio · video · up to 500 MB</span>
+      <span>Or drop or paste them anywhere · up to 500 MB each</span>
     </div>
   );
 }

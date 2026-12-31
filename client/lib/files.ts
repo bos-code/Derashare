@@ -57,6 +57,3 @@ export function formatBytes(n: number) {
   if (n < 1048576) return `${(n / 1024).toFixed(1)} KB`;
   return `${(n / 1048576).toFixed(1)} MB`;
 }
-
-export type FileMeta = { kind: "file-meta"; name: string; size: number; fileType: string };
-export type FileEnd = { kind: "file-end" };

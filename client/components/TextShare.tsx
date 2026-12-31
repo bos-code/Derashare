@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { MAX_TEXT_LENGTH } from "@/lib/protocol";
 
 type Props = {
@@ -10,6 +10,10 @@ type Props = {
 
 export function TextShare({ initialDraft = "", canSend, onSend, onError }: Props) {
   const [draft, setDraft] = useState(initialDraft);
+  // Shared text can arrive after the first render.
+  useEffect(() => {
+    if (initialDraft) setDraft(initialDraft);
+  }, [initialDraft]);
 
   const paste = async () => {
     try {
