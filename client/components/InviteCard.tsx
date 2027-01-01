@@ -29,19 +29,20 @@ function QrSvg({ text }: { text: string }) {
   );
 }
 
-export function joinLink(room: string) {
+// Both values go after "#", which browsers never send to a web server.
+export function joinLink(room: string, secret: string) {
   const url = new URL(window.location.href);
   url.search = "";
   url.hash = "";
-  url.searchParams.set("room", room);
+  url.hash = new URLSearchParams({ room, k: secret }).toString();
   return url.toString();
 }
 
-type Props = { room: string; onError: (message: string) => void };
+type Props = { room: string; secret: string; onError: (message: string) => void };
 
-export function InviteCard({ room, onError }: Props) {
+export function InviteCard({ room, secret, onError }: Props) {
   const [copied, setCopied] = useState(false);
-  const link = useMemo(() => joinLink(room), [room]);
+  const link = useMemo(() => joinLink(room, secret), [room, secret]);
 
   const copy = async () => {
     try {
@@ -54,7 +55,7 @@ export function InviteCard({ room, onError }: Props) {
   };
 
   return (
-    <div className="invite">
+    <div className="invite" data-link={link}>
       <QrSvg text={link} />
       <div className="inviteText">
         <strong>Connect your other device</strong>

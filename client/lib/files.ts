@@ -1,7 +1,16 @@
 export const CHUNK_SIZE = 64 * 1024;
 export const MAX_FILE_SIZE = 500 * 1024 * 1024;
 
-export type TransferStatus = "queued" | "active" | "done" | "failed";
+export type TransferStatus =
+  | "queued"
+  | "active"
+  // All bytes sent; waiting for the other device to verify them.
+  | "confirming"
+  // Interrupted. Continues when the devices reconnect.
+  | "paused"
+  | "done"
+  | "failed"
+  | "cancelled";
 
 export type Transfer = {
   id: string;
@@ -12,11 +21,9 @@ export type Transfer = {
   direction: "send" | "receive";
   url?: string;
   type?: string;
+  // Why it failed.
+  note?: string;
 };
-
-// Messages sent over the WebRTC data channel alongside the binary chunks.
-export type FileMeta = { kind: "file-meta"; name: string; size: number; fileType: string };
-export type FileEnd = { kind: "file-end" };
 
 // Only these image types may be previewed; everything else is stored as an opaque download so a peer
 // can't make the app render HTML/SVG from a same-origin blob: URL.

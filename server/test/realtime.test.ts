@@ -61,7 +61,13 @@ function connect(url: string, options?: ClientOptions): Promise<TestClient> {
   });
 }
 
-const send = (ws: WebSocket, payload: unknown) => ws.send(JSON.stringify(payload));
+let devices = 0;
+const deviceIds = new WeakMap<WebSocket, string>();
+// Fills in the protocol version and a per-socket device ID, as the client does.
+const send = (ws: WebSocket, payload: Record<string, unknown>) => {
+  if (!deviceIds.has(ws)) deviceIds.set(ws, `device-${++devices}`);
+  ws.send(JSON.stringify({ v: 2, device: deviceIds.get(ws), ...payload }));
+};
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function createRoom(url: string) {
@@ -96,7 +102,7 @@ describe("realtime server", () => {
     assert.equal(res.status, 200);
   });
 
-  it("pairs two devices and relays text and WebRTC signals", async () => {
+  it("pairs two devices and relays encrypted messages untouched", async () => {
     const { url } = await startServer();
     const { host, room } = await createRoom(url);
     assert.match(room, /^\d{6}$/);
@@ -105,17 +111,22 @@ describe("realtime server", () => {
     send(guest, { type: "join", room });
     const joined = await guest.next("joined");
     assert.equal(joined.peerConnected, true);
+    assert.equal("text" in joined, false);
     assert.deepEqual(await host.next("peer"), { type: "peer", connected: true });
 
-    send(guest, { type: "text", text: "hello" });
-    assert.deepEqual(await host.next("text"), { type: "text", text: "hello" });
-
-    const offer = { type: "rtc-offer", sdp: { type: "offer", sdp: "v=0" } };
-    send(host, offer);
-    assert.deepEqual(await guest.next("rtc-offer"), offer);
+    const data = { step: "msg", iv: "aXY=", ct: "Y3Q=" };
+    send(guest, { type: "secure", data });
+    assert.deepEqual(await host.next("secure"), { type: "secure", data });
 
     guest.close();
     assert.deepEqual(await host.next("peer"), { type: "peer", connected: false });
+  });
+
+  it("tells outdated pages to refresh", async () => {
+    const { url } = await startServer();
+    const ws = await connect(url);
+    ws.send(JSON.stringify({ type: "create" }));
+    assert.equal((await ws.next("error")).code, "OLD_CLIENT");
   });
 
   it("rejects a third device, unknown rooms and malformed codes", async () => {
@@ -134,40 +145,65 @@ describe("realtime server", () => {
     assert.equal((await third.next("error")).code, "BAD_ROOM");
   });
 
-  it("validates text and requires a room", async () => {
+  it("requires a room before relaying", async () => {
     const { url } = await startServer();
     const ws = await connect(url);
-    send(ws, { type: "text", text: "hi" });
+    send(ws, { type: "secure", data: {} });
     assert.equal((await ws.next("error")).code, "NOT_IN_ROOM");
-    send(ws, { type: "create" });
-    await ws.next("created");
-    send(ws, { type: "text", text: "" });
-    assert.equal((await ws.next("error")).code, "BAD_TEXT");
-    send(ws, { type: "text", text: "x".repeat(50_001) });
-    assert.equal((await ws.next("error")).code, "BAD_TEXT");
   });
 
-  it("keeps text for a reconnecting device but clears it once the room is empty", async () => {
+  it("lets a reconnecting page take back its own slot", async () => {
+    const { url } = await startServer();
+    const { room } = await createRoom(url);
+    const guest = await connect(url);
+    send(guest, { type: "join", room, device: "same-page" });
+    await guest.next("joined");
+    const again = await connect(url);
+    send(again, { type: "join", room, device: "same-page" });
+    assert.equal((await again.next("joined")).peerConnected, true);
+  });
+
+  it("lets only the room creator turn a device away", async () => {
     const { url } = await startServer();
     const { host, room } = await createRoom(url);
     const guest = await connect(url);
     send(guest, { type: "join", room });
     await guest.next("joined");
-    send(host, { type: "text", text: "secret" });
-    await guest.next("text");
 
-    guest.close();
-    await host.next("peer");
-    const rejoin = await connect(url);
-    send(rejoin, { type: "join", room });
-    assert.equal((await rejoin.next("joined")).text, "secret");
+    send(guest, { type: "kick" });
+    send(host, { type: "secure", data: 1 });
+    await guest.next("secure");
 
-    host.close();
-    rejoin.close();
-    await wait(100);
-    const later = await connect(url);
-    send(later, { type: "join", room });
-    assert.equal((await later.next("joined")).text, "");
+    send(host, { type: "kick" });
+    assert.equal((await guest.next("error")).code, "DENIED");
+    send(guest, { type: "secure", data: 2 });
+    assert.equal((await guest.next("error")).code, "NOT_IN_ROOM");
+  });
+
+  it("shows remembered devices as online and invites them", async () => {
+    const { url } = await startServer();
+    const id = "a".repeat(43);
+    const idle = await connect(url);
+    send(idle, { type: "watch", ids: [id, "short"] });
+    assert.equal((await idle.next("presence")).online, false);
+
+    const caller = await connect(url);
+    send(caller, { type: "watch", ids: [id] });
+    assert.equal((await caller.next("presence")).online, true);
+    assert.equal((await idle.next("presence")).online, true);
+
+    send(caller, { type: "meet", id });
+    assert.equal((await caller.next("joined")).peerConnected, false);
+    assert.equal((await idle.next("invite")).id, id);
+    send(idle, { type: "meet", id });
+    assert.equal((await idle.next("joined")).peerConnected, true);
+  });
+
+  it("rejects short meeting IDs", async () => {
+    const { url } = await startServer();
+    const ws = await connect(url);
+    send(ws, { type: "meet", id: "123456" });
+    assert.equal((await ws.next("error")).code, "BAD_ROOM");
   });
 
   it("drops devices that stop answering pings", async () => {

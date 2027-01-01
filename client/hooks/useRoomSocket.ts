@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { randomBytes, toBase64 } from "@/lib/bytes";
 import {
+  PROTOCOL_VERSION,
   WS_URL,
   type ClientMessage,
   type RoomAction,
-  type RtcSignal,
   type ServerMessage,
 } from "@/lib/protocol";
+import type { Wire } from "@/lib/secure";
 
 export type Status = "idle" | "connecting" | "connected" | "reconnecting" | "offline";
 
@@ -13,23 +15,29 @@ export type Status = "idle" | "connecting" | "connected" | "reconnecting" | "off
 // so retry a few times before giving up.
 const MAX_RECONNECT_FULL = 6;
 const MAX_RECONNECT_DELAY_MS = 30_000;
+// Errors after which there is no room to go back to.
+const FATAL = ["ROOM_FULL", "ROOM_NOT_FOUND", "BAD_ROOM", "DENIED", "OLD_CLIENT"];
+
+// One ID per page load, so the server can tell a reconnect from a third device.
+let pageId = "";
+export const deviceId = () => (pageId ||= toBase64(randomBytes(12)));
 
 export type RoomSocketHandlers = {
   onPeer: (connected: boolean) => void;
-  onSignal: (signal: RtcSignal) => void;
-  onText: (text: string) => void;
-  // The socket dropped: tear down the peer connection (a reconnect will negotiate a new one).
+  onSecure: (wire: Wire) => void;
+  // The socket dropped. The direct connection between the devices may well still be fine.
   onDisconnect: () => void;
-  // The room was left or rejected: also clear any per-room state such as the last transfer.
+  // The room was left or rejected: also clear any per-room state.
   onLeave: () => void;
   onError: (message: string) => void;
+  // Where to meet if the room is gone (e.g. the server restarted) but the devices already paired.
+  fallback: () => RoomAction | null;
 };
 
 export function useRoomSocket(handlers: RoomSocketHandlers) {
   const [status, setStatus] = useState<Status>("idle");
   const [room, setRoom] = useState("");
-  const [peerConnected, setPeerConnected] = useState(false);
-  const [received, setReceived] = useState("");
+  const [peerPresent, setPeerPresent] = useState(false);
   const [iceServers, setIceServers] = useState<RTCIceServer[] | null>(null);
 
   const socketRef = useRef<WebSocket | null>(null);
@@ -51,8 +59,7 @@ export function useRoomSocket(handlers: RoomSocketHandlers) {
     desiredAction.current = null;
     reconnectAttempts.current = 0;
     setRoom("");
-    setReceived("");
-    setPeerConnected(false);
+    setPeerPresent(false);
     setStatus("idle");
     handlersRef.current.onLeave();
   }, []);
@@ -76,7 +83,8 @@ export function useRoomSocket(handlers: RoomSocketHandlers) {
 
       const socket = new WebSocket(WS_URL);
       socketRef.current = socket;
-      socket.onopen = () => socket.send(JSON.stringify(action));
+      socket.onopen = () =>
+        socket.send(JSON.stringify({ ...action, v: PROTOCOL_VERSION, device: deviceId() }));
 
       socket.onmessage = (event) => {
         if (socketRef.current !== socket) return;
@@ -87,58 +95,46 @@ export function useRoomSocket(handlers: RoomSocketHandlers) {
           return;
         }
         const h = handlersRef.current;
-        if ((data.type === "created" || data.type === "joined") && Array.isArray(data.iceServers))
-          setIceServers(data.iceServers);
-        if (data.type === "created" && data.room) {
+        if (data.type === "created" || data.type === "joined") {
+          if (Array.isArray(data.iceServers)) setIceServers(data.iceServers);
           reconnectAttempts.current = 0;
           setRoom(data.room);
           setStatus("connected");
-          desiredAction.current = { type: "join", room: data.room };
-        } else if (data.type === "joined" && data.room) {
-          reconnectAttempts.current = 0;
-          setRoom(data.room);
-          setStatus("connected");
-          setPeerConnected(Boolean(data.peerConnected));
-          if (data.text) setReceived(data.text);
-          desiredAction.current = { type: "join", room: data.room };
+          setPeerPresent(data.type === "joined" && Boolean(data.peerConnected));
+          desiredAction.current =
+            action.type === "meet" ? action : { type: "join", room: data.room };
         } else if (data.type === "peer") {
-          setPeerConnected(Boolean(data.connected));
+          setPeerPresent(Boolean(data.connected));
           h.onPeer(Boolean(data.connected));
-        } else if (data.type === "text" && typeof data.text === "string") {
-          setReceived(data.text);
-          h.onText(data.text);
-        } else if ((data.type === "rtc-offer" || data.type === "rtc-answer") && data.sdp) {
-          h.onSignal(data);
-        } else if (data.type === "rtc-ice" && data.candidate) {
-          h.onSignal(data);
+        } else if (data.type === "secure" && data.data) {
+          h.onSecure(data.data);
         } else if (data.type === "error") {
-          if (
-            data.code === "ROOM_FULL" &&
-            reconnectAttempts.current > 0 &&
-            reconnectAttempts.current < MAX_RECONNECT_FULL
-          ) {
-            socket.close();
-            return;
+          if (reconnectAttempts.current > 0) {
+            if (data.code === "ROOM_FULL" && reconnectAttempts.current < MAX_RECONNECT_FULL) {
+              socket.close();
+              return;
+            }
+            const next = data.code === "ROOM_NOT_FOUND" && h.fallback();
+            if (next) {
+              connect(next, true);
+              return;
+            }
           }
-          h.onError(data.message || "Something went wrong.");
-          if (
-            data.code === "ROOM_FULL" ||
-            data.code === "ROOM_NOT_FOUND" ||
-            data.code === "BAD_ROOM"
-          ) {
+          if (FATAL.includes(data.code)) {
             intentionalClose.current = true;
             socket.close();
             resetRoom();
           }
+          h.onError(data.message || "Something went wrong.");
         }
       };
 
       socket.onclose = () => {
         if (socketRef.current !== socket || intentionalClose.current) return;
-        setPeerConnected(false);
+        setPeerPresent(false);
         handlersRef.current.onDisconnect();
         const next = desiredAction.current;
-        if (next?.type === "join") {
+        if (next && next.type !== "create") {
           setStatus("reconnecting");
           const delay = Math.min(MAX_RECONNECT_DELAY_MS, 1000 * 2 ** reconnectAttempts.current++);
           reconnectTimer.current = setTimeout(() => connect(next, true), delay);
@@ -162,9 +158,6 @@ export function useRoomSocket(handlers: RoomSocketHandlers) {
     handlersRef.current.onError("");
   }, [resetRoom]);
 
-  const create = useCallback(() => connect({ type: "create" }), [connect]);
-  const join = useCallback((code: string) => connect({ type: "join", room: code }), [connect]);
-
   useEffect(
     () => () => {
       intentionalClose.current = true;
@@ -174,15 +167,5 @@ export function useRoomSocket(handlers: RoomSocketHandlers) {
     [],
   );
 
-  return {
-    status,
-    room,
-    peerConnected,
-    received,
-    iceServers,
-    create,
-    join,
-    leave,
-    send,
-  };
+  return { status, room, peerPresent, iceServers, connect, leave, send };
 }

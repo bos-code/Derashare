@@ -2,13 +2,19 @@ import { formatBytes, isPreviewable, type Transfer } from "@/lib/files";
 
 function statusText(t: Transfer) {
   if (t.status === "queued") return "Waiting";
-  if (t.status === "failed") return "Failed";
+  if (t.status === "confirming") return "Confirming…";
+  if (t.status === "paused") return `Paused at ${t.progress}% · resumes when reconnected`;
+  if (t.status === "cancelled") return "Cancelled";
+  if (t.status === "failed") return t.note ? `Failed · ${t.note}` : "Failed";
   if (t.status === "done") return t.direction === "send" ? "Sent" : "Received";
   return `${t.progress}%`;
 }
 
-export function TransferCard({ transfer }: { transfer: Transfer }) {
+type Props = { transfer: Transfer; onCancel: (id: string) => void };
+
+export function TransferCard({ transfer, onCancel }: Props) {
   const preview = isPreviewable(transfer);
+  const open = !["done", "failed", "cancelled"].includes(transfer.status);
 
   return (
     <div className={`transfer ${transfer.status}`}>
@@ -27,9 +33,14 @@ export function TransferCard({ transfer }: { transfer: Transfer }) {
           {formatBytes(transfer.size)} · {statusText(transfer)}
         </span>
       </div>
-      {transfer.status !== "done" && transfer.status !== "failed" && (
+      {open && (
         <div className="progress">
           <i style={{ width: `${transfer.progress}%` }} />
+        </div>
+      )}
+      {open && (
+        <div className="transferActions">
+          <button onClick={() => onCancel(transfer.id)}>Cancel</button>
         </div>
       )}
       {transfer.url && (

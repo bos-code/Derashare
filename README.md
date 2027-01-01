@@ -1,21 +1,19 @@
 # Dera Share
 
-A lightweight real-time text bridge between two paired devices. No account and no database.
+Send text and files between your own devices, whatever their operating system. No account, no install, no cloud storage.
 
-## V1
+## What it does
 
-- Secure 6-digit temporary rooms
-- Maximum 2 devices per room
-- Bidirectional real-time text sharing over WebSockets
-- Copy and paste controls using the browser Clipboard API
-- Peer connection state and automatic reconnect
-- 5-minute empty-room grace period
-- No permanent message storage
-- Installable PWA metadata
+- Pair with a QR code, a join link or a 6-digit code, and approve the other device
+- Remember a device and reconnect to it in one tap
+- Text and files are encrypted between the two devices
+- Files go directly between devices, are verified on arrival, and can be cancelled or resumed
+- Send from the Android Share menu, or paste or drop files anywhere
+- Up to two devices per room, 500 MB per file
 
 ## Architecture
 
-`client/` is a Next.js + TypeScript frontend. `server/` is a small Node.js + `ws` relay. Rooms and their latest text live only in server memory and disappear after the room expires or the server restarts.
+`client/` is a Next.js + TypeScript frontend. `server/` is a small Node.js + `ws` relay that pairs devices and passes encrypted messages between them. Rooms live only in server memory.
 
 ## Development
 
@@ -38,17 +36,21 @@ npm --prefix server run typecheck        # server source and tests
 npm --prefix server test                 # server integration tests
 npm --prefix client run lint             # ESLint (Next.js rules)
 npm --prefix client run typecheck
+npm --prefix client test                 # encryption and transfer tests
 npm run build
+npm run test:e2e                         # two real browsers; once: npx playwright install chromium
 ```
 
 ### Layout
 
-- `server/src/realtime.ts`: room, relay, rate-limit and heartbeat logic (`createRealtimeServer`)
-- `server/src/index.ts`: reads environment variables and starts the server
-- `client/hooks/useRoomSocket.ts`: WebSocket connection, reconnects and room state
-- `client/hooks/usePeerTransfer.ts`: WebRTC negotiation and file transfer
-- `client/components/`: UI pieces composed by `client/app/page.tsx`
-- `client/lib/`: message types and file helpers
+- `server/src/realtime.ts`: rooms, relay, presence, rate limits and heartbeat
+- `client/lib/secure.ts`: key exchange and encryption
+- `client/lib/transfer.ts`: file protocol (confirm, cancel, resume, verify)
+- `client/hooks/useDeviceLink.ts`: ties the room, encryption, direct connection and approval together
+- `client/public/sw.js`, `store-worker.js`: Share menu intake and on-disk storage of incoming files
+- `e2e/`: browser tests
+
+The app needs HTTPS (or `localhost`): browsers only allow encryption there. To try it between real devices during development, use a preview deployment or a local certificate.
 
 ## Environment
 
@@ -71,17 +73,24 @@ Server environment variables (all optional):
 | `TURN_SECRET`                       | Shared secret for coturn's `use-auth-secret` mode. Each device gets credentials that expire after 12 hours.                                                         |
 | `TURN_USERNAME` / `TURN_CREDENTIAL` | Fixed credentials instead of `TURN_SECRET`, e.g. from a hosted TURN provider.                                                                                       |
 
-Without TURN, files only transfer when the two devices can reach each other directly. That usually works on the same Wi-Fi and often fails between mobile networks. After 20 seconds without a connection the app says file sharing is unavailable; text keeps working through the server either way.
+Without TURN, files only transfer when the two devices can reach each other directly. That usually works on the same Wi-Fi and often fails between mobile networks. After 20 seconds without a connection the app says file sharing is unavailable; text keeps working through the server either way. Test results belong in [docs/NETWORK_TESTS.md](docs/NETWORK_TESTS.md).
 
 ## Security model
 
-- Room codes are short, so the server limits each IP to 15 create/join attempts per minute and each connection to 300 messages per 10 seconds.
-- Text is kept in server memory only while a device is in the room, and is cleared as soon as the room is empty.
-- Files go directly between devices over an encrypted WebRTC data channel and never touch the server.
-- Received files are only previewed when they are a known image type. Everything else is offered as a plain download.
+- Each session does a fresh ECDH exchange and encrypts with AES-GCM. The server relays ciphertext and stores no text.
+- A QR code or join link carries a secret after `#`, which browsers don't send to web servers. It authenticates the exchange, and the room's creator still approves the device.
+- With a typed code, both screens show a 6-digit number to compare. Skipping the comparison removes the protection against a server in the middle.
+- Remembered devices share a secret stored in the browser as a non-extractable key.
+- Files go over an encrypted WebRTC data channel, negotiated inside the encrypted session.
+- Received files are written to private browser storage. They are deleted when cleared or on leaving the room, or, if the tab was just closed, the next time the app opens after 24 hours.
+- Received files are only previewed when they are a known image type. Everything else is a plain download.
+- The server limits each IP to 15 room attempts per minute and each connection to 300 messages per 10 seconds. It does see IP addresses, room codes, and when devices connect.
+- None of this protects against a compromised web host serving altered code.
 
 ## Deployment
 
 Deploy `client/` to Vercel. Deploy `server/` to a persistent Node.js host that supports WebSockets, such as Render or Railway. Set `NEXT_PUBLIC_WS_URL` on the frontend to the public WebSocket server URL, and set `ALLOWED_ORIGINS` on the server to the frontend URL.
+
+Client and server must be deployed together when the protocol version changes; open tabs are then asked to refresh.
 
 The server exposes `GET /health` for host health checks.
